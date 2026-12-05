@@ -406,6 +406,14 @@
   ::selection{ background: rgba(30,136,229,.55); }
   #canvasText ::selection{ background: rgba(30,136,229,.55); }
 
+  /* ✅ سکون موڈ: صفحہ/کی بورڈ اچھلنے سے بچاؤ */
+  #stage{ overflow-anchor:none; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; }
+  #drawer{ overscroll-behavior:contain; }
+  body.drawer-open #quickZoom{ display:none; }
+  #drawer input[type=range]{ touch-action:pan-x; }
+  #drawer button, #drawer .swatch, #rail button{ touch-action:manipulation; }
+  ::highlight(uf-sel){ background: rgba(30,136,229,.45); }
+
   #toast{
     position: fixed; bottom: 24px; left:50%; transform: translateX(-50%);
     background:var(--topbar-grad-2); color:var(--text-dark); border:1px solid var(--gold);
@@ -417,7 +425,7 @@
   @media (max-width: 640px){
     #paper{ padding: 34px 22px; }
     #canvasText{ font-size: 26px; }
-    #drawer{ height: 52vh; }
+    #drawer{ height: 38vh; min-height: 230px; }
     #topbar .sub{ display:none; }
     #topbar h1{ font-size:13px; }
     #stage{ top: 96px; }
@@ -1222,18 +1230,14 @@ document.querySelectorAll('[data-pborder]').forEach(btn=>{
 /* ---------- free-position draggable text ---------- */
 document.getElementById('selFreePos').onmousedown = (e)=> e.preventDefault();
 document.getElementById('selFreePos').onclick = ()=>{
-  let sel = window.getSelection();
-  if((!sel.rangeCount || sel.isCollapsed || !canvasText.contains(sel.anchorNode)) &&
-     savedRange && canvasText.contains(savedRange.startContainer)){
-    sel.removeAllRanges();
-    sel.addRange(savedRange);
-  }
-  if(!sel.rangeCount || sel.isCollapsed || !canvasText.contains(sel.anchorNode)){
+  const sel = window.getSelection();
+  const wr0 = getWorkRange();
+  if(!wr0){
     showToast('پہلے وہ لفظ/سطر منتخب کریں');
     return;
   }
   if(typeof captureSnapshot === 'function') captureSnapshot();
-  const range = sel.getRangeAt(0);
+  const range = wr0.range;
   const rect = range.getBoundingClientRect();
   const paperRect = canvasText.getBoundingClientRect();
   const box = document.createElement('div');
@@ -1257,7 +1261,7 @@ document.getElementById('selFreePos').onclick = ()=>{
     e.preventDefault(); e.stopPropagation();
     releaseFreeBox(box);
     activeFreeBox = null;
-    canvasText.focus();
+    canvasText.focus({preventScroll:true});
     const r = document.createRange();
     try{
       r.setStartAfter(box);
@@ -1268,13 +1272,12 @@ document.getElementById('selFreePos').onclick = ()=>{
     }
     const s = window.getSelection();
     s.removeAllRanges(); s.addRange(r);
-    box.scrollIntoView({block:'nearest'});
     showToast('مکمل — اب یہ عام تحریر کا حصہ ہے');
   };
   box.appendChild(doneBtn);
   makeBoxDraggable(box);
   activeFreeBox = box;
-  sel.removeAllRanges();
+  sel.removeAllRanges(); savedRange = null; clearFakeSel();
   showToast('اب اسے پکڑ کر جہاں چاہیں لے جائیں، مکمل ہو تو ✓ دبائیں');
 };
 let activeFreeBox = null;
@@ -1353,27 +1356,60 @@ const punctGrid = document.getElementById('punctGrid');
 PUNCT.forEach(ch=>{
   const b = document.createElement('button');
   b.className='punct-btn'; b.textContent = ch;
-  b.onclick = ()=>{ canvasText.focus(); document.execCommand('insertText', false, ch); };
+  b.onmousedown = (e)=> e.preventDefault();
+  b.onclick = ()=>{ insertAtCaret(ch); };
   punctGrid.appendChild(b);
 });
 
 /* ---------- rail / drawer toggling ---------- */
+function layoutStage(){
+  const st = getStageEl();
+  const kb = getKeyboardHeight();
+  const dh = drawer.classList.contains('open') ? drawer.offsetHeight : 0;
+  st.style.bottom = Math.max(kb, dh) + 'px';
+  document.body.classList.toggle('drawer-open', dh > 0);
+}
+function closeDrawer(){
+  drawer.classList.remove('open');
+  document.querySelectorAll('.rail-btn').forEach(b=>b.classList.remove('active'));
+  layoutStage();
+}
 document.querySelectorAll('.rail-btn').forEach(btn=>{
   btn.onclick = ()=>{
     const panel = btn.dataset.panel;
+    if(!panel) return;
     const isOpen = drawer.classList.contains('open') && btn.classList.contains('active');
     document.querySelectorAll('.rail-btn').forEach(b=>b.classList.remove('active'));
     document.querySelectorAll('#drawer > div').forEach(p=>p.style.display='none');
-    if(isOpen){ drawer.classList.remove('open'); return; }
+    if(isOpen){ drawer.classList.remove('open'); layoutStage(); return; }
+    /* سلیکشن یاد رکھ کر کی بورڈ ایک بار نرمی سے بند — اس کے بعد پینل میں کچھ بھی ہلے تو کی بورڈ واپس نہیں آتا */
+    const wr = getWorkRange();
+    if(wr) savedRange = wr.range.cloneRange();
+    if(document.activeElement === canvasText) canvasText.blur();
     btn.classList.add('active');
     document.getElementById('panel-'+panel).style.display='block';
     drawer.classList.add('open');
+    showFakeSel();
+    layoutStage();
+    requestAnimationFrame(()=>{ layoutStage(); revealRange(savedRange); });
   };
 });
-document.querySelectorAll('[data-close]').forEach(b=> b.onclick = ()=>{
-  drawer.classList.remove('open');
-  document.querySelectorAll('.rail-btn').forEach(b=>b.classList.remove('active'));
+document.querySelectorAll('[data-close]').forEach(b=> b.onclick = closeDrawer);
+/* جب آپ خود تحریر پر انگلی رکھیں تو پینل ہٹ جاتا ہے — کی بورڈ اور پینل کبھی ایک ساتھ نہیں لڑتے */
+canvasText.addEventListener('pointerdown', ()=>{
+  clearFakeSel();
+  if(drawer.classList.contains('open')) closeDrawer();
 });
+/* سادہ ٹیپ (بغیر سلیکشن) پر پرانی سلیکشن بھول جاؤ تاکہ غلط حصے پر سائز نہ لگے */
+function forgetStaleSelection(){
+  setTimeout(()=>{
+    const s4 = window.getSelection();
+    if(s4.rangeCount && s4.isCollapsed && canvasText.contains(s4.anchorNode)){ savedRange = null; }
+  }, 60);
+}
+canvasText.addEventListener('pointerup', forgetStaleSelection);
+canvasText.addEventListener('keyup', forgetStaleSelection);
+new ResizeObserver(layoutStage).observe(drawer);
 
 /* remember the last real (non-collapsed) selection inside canvasText, since opening
    the drawer/panels moves focus away and collapses the live browser selection */
@@ -1388,19 +1424,80 @@ document.addEventListener('selectionchange', ()=>{
   }
 });
 
+/* ---------- سکون موڈ: سلیکشن کو بغیر فوکس بدلے سنبھالنا ----------
+   پرانی خرابی: ہر سائز/فونٹ تبدیلی پر سلیکشن دوبارہ ایڈیٹر میں ڈالی جاتی تھی، جس سے کی بورڈ بار بار
+   کھلتا بند ہوتا اور صفحہ اچھلتا تھا۔ اب سلیکشن صرف یادداشت (savedRange) میں رہتی ہے اور نیلی جھلک
+   CSS Highlight سے دکھائی جاتی ہے — ایڈیٹر پر فوکس ہرگز نہیں چھیڑا جاتا۔ */
+function getStageEl(){ return document.getElementById('stage'); }
+function rangeTop(r){
+  try{
+    /* سطر (بلاک) کا اوپری کنارہ پکڑتے ہیں تاکہ اوپر والی سطریں اپنی جگہ رہیں اور بڑی ہونے والی سطر نیچے کی طرف بڑھے */
+    let n = r.startContainer;
+    if(n.nodeType === 3) n = n.parentNode;
+    while(n && n !== canvasText && n.parentNode !== canvasText) n = n.parentNode;
+    if(n && n !== canvasText && n.nodeType === 1 && !(n.classList && n.classList.contains('free-pos-box'))){
+      return n.getBoundingClientRect().top;
+    }
+    const rects = r.getClientRects();
+    const b = rects.length ? rects[0] : r.getBoundingClientRect();
+    if(!b || (b.width===0 && b.height===0)) return null;
+    return b.top;
+  }catch(e){ return null; }
+}
+function getWorkRange(){
+  const sel = window.getSelection();
+  if(sel.rangeCount && !sel.isCollapsed && canvasText.contains(sel.anchorNode) && canvasText.contains(sel.focusNode)){
+    return { range: sel.getRangeAt(0), live: true };
+  }
+  if(savedRange && !savedRange.collapsed && canvasText.contains(savedRange.startContainer) && canvasText.contains(savedRange.endContainer)){
+    return { range: savedRange.cloneRange(), live: false };
+  }
+  return null;
+}
+function showFakeSel(){
+  try{
+    if(window.CSS && CSS.highlights && window.Highlight){
+      if(savedRange && !savedRange.collapsed && canvasText.contains(savedRange.startContainer) && document.activeElement !== canvasText){
+        CSS.highlights.set('uf-sel', new Highlight(savedRange));
+      } else { CSS.highlights.delete('uf-sel'); }
+    }
+  }catch(e){}
+}
+function clearFakeSel(){ try{ if(window.CSS && CSS.highlights) CSS.highlights.delete('uf-sel'); }catch(e){} }
+function setWorkRange(r){
+  savedRange = r.cloneRange();
+  if(document.activeElement === canvasText){
+    const s2 = window.getSelection();
+    s2.removeAllRanges(); s2.addRange(r);
+  }
+  showFakeSel();
+}
+function revealRange(r){
+  if(!r) return;
+  const st = getStageEl(); const top = rangeTop(r); if(top===null) return;
+  const sr = st.getBoundingClientRect();
+  if(top > sr.bottom - 90)      st.scrollTop += top - (sr.top + sr.height*0.3);
+  else if(top < sr.top + 6)     st.scrollTop -= (sr.top + sr.height*0.2) - top;
+}
+function holdPosition(top0, newRange){
+  if(top0===null) return;
+  const top1 = rangeTop(newRange);
+  if(top1===null) return;
+  const d = top1 - top0;
+  if(Math.abs(d) > 0.5) getStageEl().scrollTop += d;
+}
+
 /* ---------- generic: wrap current selection in styled span, or apply globally ---------- */
 function styleSelection(applyToSpanStyle, applyGlobalFn){
-  let sel = window.getSelection();
-  if((!sel.rangeCount || sel.isCollapsed || !canvasText.contains(sel.anchorNode)) &&
-     savedRange && canvasText.contains(savedRange.startContainer)){
-    sel.removeAllRanges();
-    sel.addRange(savedRange);
-  }
-  if(!sel.rangeCount || sel.isCollapsed || !canvasText.contains(sel.anchorNode)){
+  const wr = getWorkRange();
+  if(!wr){
+    const st = getStageEl(); const keep = st.scrollTop;
     applyGlobalFn();
+    st.scrollTop = keep;
     return;
   }
-  const range = sel.getRangeAt(0);
+  const range = wr.range;
+  const top0 = rangeTop(range);
 
   /* اگر منتخب حصہ عین ہمارے پہلے بنائے ہوئے کسی span کے برابر ہے تو نیا span بنا کر نیسٹ کرنے کے بجائے
      اسی موجودہ span کو اپڈیٹ کریں — بار بار فونٹ/سائز بدلنے پر یہ مستحکم اور قابلِ بھروسہ رہتا ہے */
@@ -1409,11 +1506,10 @@ function styleSelection(applyToSpanStyle, applyGlobalFn){
   if(existing && existing.tagName === 'SPAN' && canvasText.contains(existing) && existing !== canvasText &&
      range.toString().length > 0 && range.toString() === existing.textContent){
     applyToSpanStyle(existing.style);
-    sel.removeAllRanges();
     const nr0 = document.createRange();
     nr0.selectNodeContents(existing);
-    sel.addRange(nr0);
-    savedRange = nr0.cloneRange();
+    setWorkRange(nr0);
+    holdPosition(top0, nr0);
     return;
   }
 
@@ -1426,11 +1522,36 @@ function styleSelection(applyToSpanStyle, applyGlobalFn){
     span.appendChild(frag);
     range.insertNode(span);
   }
-  sel.removeAllRanges();
   const nr = document.createRange();
   nr.selectNodeContents(span);
-  sel.addRange(nr);
-  savedRange = nr.cloneRange();
+  setWorkRange(nr);
+  holdPosition(top0, nr);
+}
+
+/* کرسر کی جگہ بغیر فوکس بدلے حرف/اوقاف ڈالنا (کی بورڈ نہ کھلے نہ اچھلے) */
+let lastCaretRange = null;
+document.addEventListener('selectionchange', ()=>{
+  const s3 = window.getSelection();
+  if(s3.rangeCount && canvasText.contains(s3.anchorNode) && canvasText.contains(s3.focusNode)){
+    lastCaretRange = s3.getRangeAt(0).cloneRange();
+  }
+});
+function insertAtCaret(ch){
+  if(typeof captureSnapshot === 'function') captureSnapshot();
+  if(document.activeElement === canvasText){
+    document.execCommand('insertText', false, ch);
+    return;
+  }
+  let r = null;
+  if(lastCaretRange && canvasText.contains(lastCaretRange.startContainer)) r = lastCaretRange.cloneRange();
+  if(!r){ r = document.createRange(); r.selectNodeContents(canvasText); r.collapse(false); }
+  r.deleteContents();
+  const tn = document.createTextNode(ch);
+  r.insertNode(tn);
+  const nr = document.createRange();
+  nr.setStartAfter(tn); nr.collapse(true);
+  lastCaretRange = nr.cloneRange();
+  savedRange = null; clearFakeSel();
 }
 
 function applyFont(family, optionEl){
@@ -1480,9 +1601,9 @@ document.querySelectorAll('[data-align]').forEach(btn=>{
     document.querySelectorAll('[data-align]').forEach(b=>b.classList.remove('active'));
     btn.classList.add('active');
     const val = btn.dataset.align;
-    const sel = window.getSelection();
-    if(sel.rangeCount && !sel.isCollapsed && canvasText.contains(sel.anchorNode)){
-      let node = sel.anchorNode;
+    const wrA = getWorkRange();
+    if(wrA){
+      let node = wrA.range.startContainer;
       while(node && node !== canvasText && node.parentElement !== canvasText) node = node.parentElement;
       if(node && node !== canvasText) node.style.textAlign = val;
       else canvasText.style.textAlign = val;
@@ -1510,7 +1631,7 @@ document.getElementById('selFromHereBtn').onmousedown = (e)=> e.preventDefault()
 document.getElementById('selFromHereBtn').onclick = ()=>{
   const sel = window.getSelection();
   let startNode, startOffset;
-  if(sel.rangeCount && canvasText.contains(sel.anchorNode)){
+  if(sel.rangeCount && canvasText.contains(sel.anchorNode) && document.activeElement === canvasText){
     const r0 = sel.getRangeAt(0);
     startNode = r0.startContainer;
     startOffset = r0.startOffset;
@@ -1524,27 +1645,21 @@ document.getElementById('selFromHereBtn').onclick = ()=>{
   const r = document.createRange();
   r.setStart(startNode, startOffset);
   r.setEndAfter(canvasText.lastChild || canvasText);
-  sel.removeAllRanges();
-  sel.addRange(r);
-  savedRange = r.cloneRange();
+  setWorkRange(r);
   showToast('یہاں سے آخر تک سب منتخب ہو گیا — پیچھے والا کچھ متاثر نہیں ہوگا');
 };
 
 /* ---------- fit a selected heading/word into a single line by shrinking its size ---------- */
 let fitLineSpan = null;
 function fitToOneLine(){
-  let sel = window.getSelection();
-  if((!sel.rangeCount || sel.isCollapsed || !canvasText.contains(sel.anchorNode)) &&
-     savedRange && canvasText.contains(savedRange.startContainer)){
-    sel.removeAllRanges();
-    sel.addRange(savedRange);
-  }
-  if(!sel.rangeCount || sel.isCollapsed || !canvasText.contains(sel.anchorNode)){
+  const wrF = getWorkRange();
+  if(!wrF){
     showToast('پہلے وہ عنوان یا سطر منتخب کریں');
     return;
   }
   if(typeof captureSnapshot === 'function') captureSnapshot();
-  const range = sel.getRangeAt(0);
+  const range = wrF.range;
+  const topF = rangeTop(range);
   const span = document.createElement('span');
   try{ range.surroundContents(span); }
   catch(e){ const frag = range.extractContents(); span.appendChild(frag); range.insertNode(span); }
@@ -1558,10 +1673,10 @@ function fitToOneLine(){
     guard++;
   }
   span.style.whiteSpace = '';
-  sel.removeAllRanges();
   const nr = document.createRange();
   nr.selectNodeContents(span);
-  sel.addRange(nr);
+  setWorkRange(nr);
+  holdPosition(topF, nr);
   fitLineSpan = span;
   const slider = document.getElementById('selFitSlider');
   const sliderVal = document.getElementById('selFitSliderVal');
@@ -1580,6 +1695,7 @@ document.getElementById('selFitSlider').oninput = (e)=>{
   document.getElementById('selFitSliderVal').textContent = size;
   if(fitLineSpan && canvasText.contains(fitLineSpan)){
     const containerWidth = canvasText.clientWidth - 20;
+    const fitTop0 = (()=>{ const rr0 = document.createRange(); rr0.selectNodeContents(fitLineSpan); return rangeTop(rr0); })();
     fitLineSpan.style.whiteSpace = 'nowrap';
     fitLineSpan.style.fontSize = size + 'px';
     let guard = 0;
@@ -1589,6 +1705,7 @@ document.getElementById('selFitSlider').oninput = (e)=>{
       guard++;
     }
     fitLineSpan.style.whiteSpace = '';
+    holdPosition(fitTop0, (()=>{ const rr = document.createRange(); rr.selectNodeContents(fitLineSpan); return rr; })());
     document.getElementById('selFitSliderVal').textContent = size;
     if(size !== +e.target.value) e.target.value = size;
     return;
@@ -1629,16 +1746,11 @@ const stageEl2 = document.getElementById('stage');
 stageEl2.addEventListener('touchstart', (e)=>{
   if(e.touches.length===2){
     pinchStartDist = touchDist(e.touches);
-    let sel = window.getSelection();
-    if((!sel.rangeCount || sel.isCollapsed || !canvasText.contains(sel.anchorNode)) &&
-       typeof savedRange !== 'undefined' && savedRange && canvasText.contains(savedRange.startContainer)){
-      sel.removeAllRanges();
-      sel.addRange(savedRange);
-    }
-    if(sel.rangeCount && !sel.isCollapsed && canvasText.contains(sel.anchorNode)){
+    const wrP = getWorkRange();
+    if(wrP){
       pinchMode = 'selection';
       if(typeof captureSnapshot === 'function') captureSnapshot();
-      const range = sel.getRangeAt(0);
+      const range = wrP.range;
       const span = document.createElement('span');
       try{ range.surroundContents(span); }
       catch(err){ const frag = range.extractContents(); span.appendChild(frag); range.insertNode(span); }
@@ -1646,7 +1758,7 @@ stageEl2.addEventListener('touchstart', (e)=>{
       pinchSpanStartSize = parseInt(getComputedStyle(span).fontSize) || 34;
       const r2 = document.createRange();
       r2.selectNodeContents(span);
-      sel.removeAllRanges(); sel.addRange(r2);
+      setWorkRange(r2);
     } else {
       pinchMode = 'page';
       pinchStartPct = curZoomPct;
@@ -1678,7 +1790,7 @@ stageEl2.addEventListener('touchend', (e)=>{
 
 document.querySelectorAll('.selPunct').forEach(btn=>{
   btn.onmousedown = (e)=> e.preventDefault();
-  btn.onclick = ()=>{ canvasText.focus(); document.execCommand('insertText', false, btn.dataset.ch); };
+  btn.onclick = ()=>{ insertAtCaret(btn.dataset.ch); };
 });
 
 /* quick text-color / background-color popover in the pinned toolbar */
@@ -2432,8 +2544,8 @@ new MutationObserver(scheduleAutoSave).observe(document.getElementById('paper'),
 const topbarEl = document.getElementById('topbar');
 const stageEl3 = document.getElementById('stage');
 /* ---------- online/offline status + refresh ---------- */
-/* ---------- خودکار ورژن ٹیگ: UF + دن + مہینہ + دن کا مختصر نام + وقت (مثلاً UF511Th1200PM) ---------- */
-const APP_BUILD_VERSION = "UF511Th1200PM";
+/* ---------- خودکار ورژن ٹیگ: UF + دن + مہینہ + دن کا مختصر نام + وقت (مثلاً UF512Sa1209PM) ---------- */
+const APP_BUILD_VERSION = "UF512Sa1209PM";
 function computeLiveVersionTag(){
   const d = new Date();
   const dayNames = ['Su','Mo','Tu','We','Th','Fr','Sa'];
@@ -2474,7 +2586,12 @@ function getKeyboardHeight(){
 }
 function adjustForKeyboard(){
   const kh = getKeyboardHeight();
-  drawer.style.bottom = kh + 'px';
+  /* پینل کبھی کی بورڈ کے ساتھ اوپر نہیں اچھلتا؛ صرف تب جب پینل کے اندر کوئی ٹائپنگ خانہ فعال ہو */
+  const ae = document.activeElement;
+  const typingInDrawer = ae && drawer.contains(ae) && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && ae.type !== 'range';
+  drawer.style.bottom = (typingInDrawer ? kh : 0) + 'px';
+  layoutStage();
+  if(window.visualViewport && window.visualViewport.offsetTop > 0 && !typingInDrawer){ try{ window.scrollTo(0,0); }catch(e){} }
 }
 let _kbRaf = null;
 function adjustForKeyboardThrottled(){
@@ -3020,6 +3137,6 @@ if('serviceWorker' in navigator){
   });
 }
 </script>
-<script src="https://pbtcodelabs-pbt.github.io/help/widget.js" data-app="urdu-fonts-studio" data-ver="UF511Th1200PM" defer></script> <!-- 🆘 UF511Th1200PM: PBT Help Desk -->
+<script src="https://pbtcodelabs-pbt.github.io/help/widget.js" data-app="urdu-fonts-studio" data-ver="UF512Sa1209PM" defer></script> <!-- 🆘 UF512Sa1209PM: PBT Help Desk -->
 </body>
 </html>

@@ -1,13 +1,13 @@
 /* اردو فونٹ اسٹوڈیو — سروس ورکر
-   ورژن: UF511Th1200PM
+   ورژن: UF512Sa1209PM
    مقصد: ایپ آن لائن اور آف لائن دونوں حالتوں میں بغیر کسی رکاوٹ کے چلے۔ */
 
-const APP_VERSION   = "UF511Th1200PM";
+const APP_VERSION   = "UF512Sa1209PM";
 const CACHE_NAME    = "urdu-font-studio-" + APP_VERSION;
 const CORE_ASSETS   = [
   "./",
   "./index.html",
-  "./UF511Th1200PM.html",
+  "./UF512Sa1209PM.html",
   "./manifest.json",
   "./icon-192.png",
   "./icon-180.png"
@@ -62,7 +62,7 @@ self.addEventListener("fetch", (event) => {
           const cached =
             (await caches.match(req)) ||
             (await caches.match("./index.html")) ||
-            (await caches.match("./UF511Th1200PM.html"));
+            (await caches.match("./UF512Sa1209PM.html"));
           return cached || Response.error();
         })
     );
