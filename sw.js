@@ -2,7 +2,7 @@
    ورژن: UF512Sa1209PM
    مقصد: ایپ آن لائن اور آف لائن دونوں حالتوں میں بغیر کسی رکاوٹ کے چلے۔ */
 
-const APP_VERSION   = "UF512Sa1209PM";
+const APP_VERSION   = "UF#001";
 const CACHE_NAME    = "urdu-font-studio-" + APP_VERSION;
 const CORE_ASSETS   = [
   "./",
